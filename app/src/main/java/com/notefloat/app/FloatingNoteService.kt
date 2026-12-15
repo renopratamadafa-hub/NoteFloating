@@ -8,6 +8,7 @@ import android.graphics.*
 import android.os.*
 import android.view.*
 import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.InputMethodManager
 import android.webkit.*
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
@@ -24,11 +25,13 @@ class FloatingNoteService : Service() {
     private lateinit var webView: WebView
     private lateinit var params: WindowManager.LayoutParams
     private var isExpanded = false
+    private var isInputFocused = false
     private var pendingTitle: String? = null
     private var winW = 300
     private var winH = 400
     private var bubSizeDp = 58
     private var bubOpacity = 100
+    private var dragSens = 1.3f
     private var sideMode = false
     private var sideDock = "right"
     private val sideRailDp = 96
@@ -36,12 +39,13 @@ class FloatingNoteService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate() {
         super.onCreate()
         val prefs = getSharedPreferences("notefloat_prefs", Context.MODE_PRIVATE)
         bubSizeDp = prefs.getInt("bub_size", 58).coerceIn(42, 84)
         bubOpacity = prefs.getInt("bub_opacity", 100).coerceIn(25, 100)
+        dragSens = prefs.getFloat("drag_sens", 1.3f).coerceIn(0.5f, 2.5f)
         sideMode = prefs.getString("tab_mode", "top") == "side"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -85,6 +89,14 @@ class FloatingNoteService : Service() {
                     }
                 }
             }
+            setOnTouchListener { _, event ->
+                if (event.action == MotionEvent.ACTION_OUTSIDE && isInputFocused) {
+                    clearFocus()
+                    evaluateJavascript("document.activeElement?.blur();", null)
+                    setInputFocusable(false)
+                }
+                false
+            }
             addJavascriptInterface(FloatBridge(), "AndroidFloat")
         }
         wm.addView(webView, params)
@@ -106,6 +118,28 @@ class FloatingNoteService : Service() {
         return START_STICKY
     }
 
+    private fun setInputFocusable(focusable: Boolean) {
+        if (!isExpanded || !::webView.isInitialized) return
+        isInputFocused = focusable
+        params.flags = if (focusable) {
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        } else {
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        }
+        wm.updateViewLayout(webView, params)
+        if (focusable) {
+            webView.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
+        } else {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.hideSoftInputFromWindow(webView.windowToken, 0)
+        }
+    }
+
     private fun updateSideDock() {
         val screenW = resources.displayMetrics.widthPixels
         val centerX = params.x + params.width / 2
@@ -123,6 +157,7 @@ class FloatingNoteService : Service() {
     private fun setExpanded(exp: Boolean) {
         val wasExpanded = isExpanded
         isExpanded = exp
+        isInputFocused = false
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
 
@@ -139,7 +174,9 @@ class FloatingNoteService : Service() {
             params.y = params.y.coerceIn(dp(20), (screenH - totalH - dp(20)).coerceAtLeast(dp(20)))
             params.width = totalW
             params.height = totalH
-            params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+            params.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         } else {
             val winCenterX = if (wasExpanded) {
                 if (sideMode && sideDock == "left") params.x + dp(sideRailDp) + dp(winW) / 2
@@ -195,6 +232,9 @@ class FloatingNoteService : Service() {
         fun collapse() = webView.post { setExpanded(false) }
 
         @JavascriptInterface
+        fun setFocusable(focusable: Boolean) = webView.post { setInputFocusable(focusable) }
+
+        @JavascriptInterface
         fun getPos(): String = "${params.x},${params.y},$winW,$winH"
 
         @JavascriptInterface
@@ -204,6 +244,10 @@ class FloatingNoteService : Service() {
             params.x = x.coerceIn(-dp(20), (screenW - params.width + dp(20)).coerceAtLeast(0))
             params.y = y.coerceIn(0, (screenH - params.height).coerceAtLeast(0))
             wm.updateViewLayout(webView, params)
+        }
+
+        @JavascriptInterface
+        fun onWinDragEnd() = webView.post {
             if (isExpanded) updateSideDock()
         }
 
@@ -229,22 +273,25 @@ class FloatingNoteService : Service() {
             return JSONObject().apply {
                 put("bubSize", bubSizeDp)
                 put("bubOpacity", bubOpacity)
+                put("dragSens", dragSens.toDouble())
                 put("tabMode", if (sideMode) "side" else "top")
                 put("sideDock", sideDock)
             }.toString()
         }
 
         @JavascriptInterface
-        fun updateSettings(sizeDp: Int, opacityPct: Int, mode: String) = webView.post {
+        fun updateSettings(sizeDp: Int, opacityPct: Int, sens: Float, mode: String) = webView.post {
             val newSide = mode == "side"
             val oldSide = sideMode
             bubSizeDp = sizeDp.coerceIn(42, 84)
             bubOpacity = opacityPct.coerceIn(25, 100)
+            dragSens = sens.coerceIn(0.5f, 2.5f)
             sideMode = newSide
 
             getSharedPreferences("notefloat_prefs", Context.MODE_PRIVATE).edit()
                 .putInt("bub_size", bubSizeDp)
                 .putInt("bub_opacity", bubOpacity)
+                .putFloat("drag_sens", dragSens)
                 .putString("tab_mode", if (sideMode) "side" else "top")
                 .apply()
 
