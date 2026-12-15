@@ -4,7 +4,7 @@ const def=[{id:1,t:'Daftar belanja',c:2,p:1,b:'',todo:[['Telur 1 kg',1],['Susu U
 function load(){try{if(window.AndroidFloat){const r=AndroidFloat.getNotesJson();if(r)return JSON.parse(r)}}catch(e){}return def}
 function save(){if(window.AndroidFloat)AndroidFloat.saveNotesJson(JSON.stringify(notes))}
 
-let prefs={bubSize:58,bubOpacity:100,tabMode:'top',sideDock:'right'};
+let prefs={bubSize:58,bubOpacity:100,dragSens:1.3,tabMode:'top',sideDock:'right'};
 try{
   if(window.AndroidFloat?.getPrefsJson){
     prefs=Object.assign(prefs,JSON.parse(AndroidFloat.getPrefsJson()));
@@ -25,6 +25,9 @@ function applyBubbleStyle(){
   $('#vSz').textContent=prefs.bubSize+'px';
   $('#rOp').value=prefs.bubOpacity;
   $('#vOp').textContent=prefs.bubOpacity+'%';
+  const sens=Number(prefs.dragSens||1.3);
+  $('#rSn').value=Math.round(sens*100);
+  $('#vSn').textContent=sens.toFixed(1)+'x';
   $('#mTop').classList.toggle('on',prefs.tabMode==='top');
   $('#mSide').classList.toggle('on',prefs.tabMode==='side');
   $('#wrap').className=prefs.sideDock==='left'?'left':'right';
@@ -32,7 +35,7 @@ function applyBubbleStyle(){
 
 function syncPrefs(){
   applyBubbleStyle();
-  window.AndroidFloat?.updateSettings(prefs.bubSize,prefs.bubOpacity,prefs.tabMode);
+  window.AndroidFloat?.updateSettings(prefs.bubSize,prefs.bubOpacity,Number(prefs.dragSens||1.3),prefs.tabMode);
 }
 
 function render(){
@@ -69,24 +72,38 @@ window.setMode=m=>{
 };
 
 const A={
-  cfg:()=>{cfgOpen=!cfgOpen;render()},
+  cfg:()=>{releaseFocus();cfgOpen=!cfgOpen;render()},
   tmode:(id,k,el)=>{prefs.tabMode=el.dataset.m;syncPrefs();render()},
-  min:()=>{cfgOpen=false;window.AndroidFloat?.collapse()},
+  min:()=>{releaseFocus();cfgOpen=false;window.AndroidFloat?.collapse()},
   fm:()=>{fs=Math.max(11,fs-1);document.documentElement.style.setProperty('--fs',fs+'px')},
   fp:()=>{fs=Math.min(20,fs+1);document.documentElement.style.setProperty('--fs',fs+'px')},
-  sel:id=>{eid=+id;render()},
-  addn:()=>{const n={id:Date.now(),t:'',c:notes.length%5,p:0,b:'',todo:null};notes.unshift(n);eid=n.id;save();render()},
-  tg:(id,k)=>{const n=cur();n.todo[k][1]=n.todo[k][1]?0:1;save();render()},
+  sel:id=>{releaseFocus();eid=+id;render()},
+  addn:()=>{releaseFocus();const n={id:Date.now(),t:'',c:notes.length%5,p:0,b:'',todo:null};notes.unshift(n);eid=n.id;save();render()},
+  tg:(id,k)=>{releaseFocus();const n=cur();n.todo[k][1]=n.todo[k][1]?0:1;save();render()},
   addi:()=>{cur().todo.push(['',0]);save();render()},
-  cp:()=>{const n=cur(),s=(n.t+'\n'+txt(n)).trim();window.AndroidFloat?AndroidFloat.copyText(s):navigator.clipboard?.writeText(s);toast('Tersalin')},
-  ps:()=>{const n=cur(),t=window.AndroidFloat?AndroidFloat.pasteText():'';if(!t)return toast('Clipboard kosong');if(n.todo)n.todo.push([t,0]);else n.b+=(n.b?'\n':'')+t;save();render();toast('Ditempel')},
-  md:()=>{const n=cur();if(n.todo){n.b=n.todo.map(x=>x[0]).join('\n');n.todo=null}else{n.todo=n.b.split('\n').filter(Boolean).map(x=>[x,0]);if(!n.todo.length)n.todo=[['',0]];n.b=''}save();render()},
-  pin:()=>{const n=cur();n.p=n.p?0:1;save();render();toast(n.p?'Disematkan':'Dilepas')}
+  cp:()=>{releaseFocus();const n=cur(),s=txt(n).trim();if(!s)return toast('Catatan kosong');window.AndroidFloat?AndroidFloat.copyText(s):navigator.clipboard?.writeText(s);toast('Isi tersalin')},
+  ps:()=>{releaseFocus();const n=cur(),t=window.AndroidFloat?AndroidFloat.pasteText():'';if(!t)return toast('Clipboard kosong');if(n.todo)n.todo.push([t,0]);else n.b+=(n.b?'\n':'')+t;save();render();toast('Ditempel')},
+  md:()=>{releaseFocus();const n=cur();if(n.todo){n.b=n.todo.map(x=>x[0]).join('\n');n.todo=null}else{n.todo=n.b.split('\n').filter(Boolean).map(x=>[x,0]);if(!n.todo.length)n.todo=[['',0]];n.b=''}save();render()},
+  pin:()=>{releaseFocus();const n=cur();n.p=n.p?0:1;save();render();toast(n.p?'Disematkan':'Dilepas')}
 };
+
+function releaseFocus(){
+  if(document.activeElement)document.activeElement.blur();
+  window.AndroidFloat?.setFocusable(false);
+}
+
+document.addEventListener('touchstart',e=>{
+  const inp=e.target.closest('input[type=text],input:not([type]),textarea');
+  if(inp){
+    window.AndroidFloat?.setFocusable(true);
+    setTimeout(()=>inp.focus(),30);
+  }
+},{passive:true});
 
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;A[b.dataset.a]?.(b.dataset.id,b.dataset.k,b)});
 $('#rSz').addEventListener('input',e=>{prefs.bubSize=+e.target.value;syncPrefs()});
 $('#rOp').addEventListener('input',e=>{prefs.bubOpacity=+e.target.value;syncPrefs()});
+$('#rSn').addEventListener('input',e=>{prefs.dragSens=(+e.target.value)/100;syncPrefs()});
 $('#ttl').addEventListener('input',e=>{
   cur().t=e.target.value;save();
   const label=e.target.value||'Tanpa judul';
@@ -96,7 +113,7 @@ $('#ttl').addEventListener('input',e=>{
 document.addEventListener('input',e=>{const t=e.target,k=t.dataset.i;if(!k)return;const n=cur();if(k=='b')n.b=t.value;else if(k=='ti')n.todo[t.dataset.k][0]=t.value;save();$('#cnt').textContent=info(n)});
 
 function bindDrag(el,isBub){
-  let sx=0,sy=0,wx=0,wy=0,moved=false;
+  let sx=0,sy=0,wx=0,wy=0,moved=false,raf=0,nx=0,ny=0;
   const dpr=window.devicePixelRatio||1;
   el.addEventListener('touchstart',e=>{
     if(e.target.closest('button'))return;
@@ -105,14 +122,28 @@ function bindDrag(el,isBub){
   },{passive:true});
   el.addEventListener('touchmove',e=>{
     if(e.target.closest('button'))return;
-    const t=e.touches[0],dx=t.screenX-sx,dy=t.screenY-sy;
-    if(Math.abs(dx)>4||Math.abs(dy)>4)moved=true;
-    if(moved)window.AndroidFloat?.setPos(Math.round(wx+dx*dpr),Math.round(wy+dy*dpr));
+    const t=e.touches[0],sens=Number(prefs.dragSens||1.3);
+    const dx=(t.screenX-sx)*sens,dy=(t.screenY-sy)*sens;
+    if(Math.abs(dx)>3||Math.abs(dy)>3)moved=true;
+    if(moved){
+      nx=Math.round(wx+dx*dpr);
+      ny=Math.round(wy+dy*dpr);
+      if(!raf){
+        raf=requestAnimationFrame(()=>{
+          raf=0;
+          window.AndroidFloat?.setPos(nx,ny);
+        });
+      }
+    }
   },{passive:true});
   el.addEventListener('touchend',()=>{
-    if(!isBub)return;
-    if(!moved)window.AndroidFloat?.expand();
-    else window.AndroidFloat?.snapBubble();
+    if(raf){cancelAnimationFrame(raf);raf=0;window.AndroidFloat?.setPos(nx,ny)}
+    if(isBub){
+      if(!moved)window.AndroidFloat?.expand();
+      else window.AndroidFloat?.snapBubble();
+    }else if(moved){
+      window.AndroidFloat?.onWinDragEnd();
+    }
   });
 }
 bindDrag($('#bub'),true);
