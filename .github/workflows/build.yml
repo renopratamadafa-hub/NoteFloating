@@ -29,34 +29,40 @@ jobs:
 
       - name: Buat Ikon Aplikasi dari icon.png
         run: |
+          python3 -m pip install --break-system-packages pillow -q || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
           python3 - << 'EOF'
-          import os
+          import os, glob
           from PIL import Image, ImageDraw
 
-          if os.path.exists("icon.png"):
-              src = Image.open("icon.png").convert("RGBA")
-              sizes = {
-                  "mipmap-mdpi": 48,
-                  "mipmap-hdpi": 72,
-                  "mipmap-xhdpi": 96,
-                  "mipmap-xxhdpi": 144,
-                  "mipmap-xxxhdpi": 192,
-              }
-              for folder, sz in sizes.items():
-                  out_dir = f"app/src/main/res/{folder}"
-                  os.makedirs(out_dir, exist_ok=True)
-                  sq = src.resize((sz, sz), Image.LANCZOS)
-                  sq.save(f"{out_dir}/ic_launcher.png")
+          candidates = [f for f in glob.glob("*") if f.lower() in ("icon.png", "icon.jpg", "icon.jpeg", "icon.webp")]
+          if candidates:
+              src = Image.open(candidates[0]).convert("RGBA")
+          else:
+              src = Image.new("RGBA", (512, 512), (94, 134, 255, 255))
 
-                  mask = Image.new("L", (sz, sz), 0)
-                  ImageDraw.Draw(mask).ellipse((0, 0, sz - 1, sz - 1), fill=255)
-                  rnd = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-                  rnd.paste(sq, (0, 0), mask)
-                  rnd.save(f"{out_dir}/ic_launcher_round.png")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder, sz in sizes.items():
+              out_dir = f"app/src/main/res/{folder}"
+              os.makedirs(out_dir, exist_ok=True)
+              sq = src.resize((sz, sz), Image.LANCZOS)
+              sq.save(f"{out_dir}/ic_launcher.png")
+
+              mask = Image.new("L", (sz, sz), 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, sz - 1, sz - 1), fill=255)
+              rnd = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+              rnd.paste(sq, (0, 0), mask)
+              rnd.save(f"{out_dir}/ic_launcher_round.png")
           EOF
 
       - name: Buat Konfigurasi Gradle
         run: |
+          mkdir -p app
           cat << 'EOF' > settings.gradle.kts
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement {
