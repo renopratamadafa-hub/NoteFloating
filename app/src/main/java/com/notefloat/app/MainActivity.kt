@@ -14,6 +14,9 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
@@ -26,6 +29,26 @@ class MainActivity : AppCompatActivity() {
             startFloatingService(null, null, false)
         } else {
             Toast.makeText(this, "Izin tampil di atas aplikasi lain diperlukan", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val importFileLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                if (text.isNotEmpty()) {
+                    webView.evaluateJavascript(
+                        "if(window.onBackupFileLoaded) window.onBackupFileLoaded(${JSONObject.quote(text)});",
+                        null
+                    )
+                } else {
+                    Toast.makeText(this, "File kosong atau tidak terbaca", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                Toast.makeText(this, "Gagal membaca file backup", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -110,6 +133,50 @@ class MainActivity : AppCompatActivity() {
         fun getNotesJson(): String {
             return getSharedPreferences("notefloat_prefs", Context.MODE_PRIVATE)
                 .getString("notes_json", "") ?: ""
+        }
+
+        @JavascriptInterface
+        fun shareAllNotesFile(json: String) {
+            runOnUiThread {
+                try {
+                    val dir = File(cacheDir, "shared").apply { mkdirs() }
+                    val file = File(dir, "NoteFloat_Catatan.json")
+                    file.writeText(json, Charsets.UTF_8)
+                    val uri = FileProvider.getUriForFile(
+                        this@MainActivity,
+                        "$packageName.fileprovider",
+                        file
+                    )
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "Backup Catatan NoteFloat")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(sendIntent, "Bagikan semua catatan ke perangkat lain"))
+                } catch (e: Exception) {
+                    Toast.makeText(this@MainActivity, "Gagal menyiapkan file backup", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun shareAllNotesText(text: String) {
+            runOnUiThread {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Semua Catatan NoteFloat")
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                startActivity(Intent.createChooser(sendIntent, "Bagikan catatan sebagai teks"))
+            }
+        }
+
+        @JavascriptInterface
+        fun importBackupFile() {
+            runOnUiThread {
+                importFileLauncher.launch("*/*")
+            }
         }
     }
 
